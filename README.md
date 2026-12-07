@@ -4,10 +4,13 @@
 
 **Color. Breathe. Unwind. | لوّن، تنفّس، واسترخِ.**
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-%D8%AC%D8%B1%D9%91%D8%A8%20%D8%B9%D9%84%D9%89%20%D8%A7%D9%84%D9%85%D8%AA%D8%B5%D9%81%D8%AD-2E8B57?style=for-the-badge&logo=googlechrome&logoColor=white)](https://salehelatawy.github.io/Serenity-Glow/)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Web-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/salehelatawy/Serenity-Glow)
 [![Tech](https://img.shields.io/badge/Kotlin%20%7C%20HTML5-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://github.com/salehelatawy/Serenity-Glow)
 [![Languages](https://img.shields.io/badge/Languages-Arabic%20%7C%20English-E9A27A?style=for-the-badge)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6D9DC5?style=for-the-badge)](#المساهمة-والترخيص--contributing--license)
+
+### [جرّب التطبيق الآن على المتصفح | Try Live Demo](https://salehelatawy.github.io/Serenity-Glow/)
 
 <br />
 
