@@ -1,0 +1,6 @@
+{
+  "name": "Serenity Glow",
+  "description": "A serene bilingual Arabic and English relaxation, mindful coloring studio, procedural ambient soundscape mixer, and guided breathing app.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
