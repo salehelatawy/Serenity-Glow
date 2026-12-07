@@ -293,7 +293,10 @@ fun ColorScreen(
                 panX = state.panX,
                 panY = state.panY,
                 panZoomMode = state.panZoomMode,
+                activeMode = state.activeMode,
+                eyedropperActive = state.eyedropperActive,
                 modeBadgeLabel = modeBadgeLabel,
+                onTogglePanZoom = onTogglePanZoom,
                 onAdjustZoom = onAdjustZoom,
                 onResetZoom = onResetZoom,
                 onSetZoomAndPan = onSetZoomAndPan,
@@ -473,7 +476,10 @@ private fun ColoringCanvasViewport(
     panX: Float,
     panY: Float,
     panZoomMode: Boolean,
+    activeMode: ColoringMode,
+    eyedropperActive: Boolean,
     modeBadgeLabel: String,
+    onTogglePanZoom: () -> Unit,
     onAdjustZoom: (Float) -> Unit,
     onResetZoom: () -> Unit,
     onSetZoomAndPan: (Float, Float, Float, Float) -> Unit,
@@ -486,6 +492,8 @@ private fun ColoringCanvasViewport(
     val latestPanX by rememberUpdatedState(panX)
     val latestPanY by rememberUpdatedState(panY)
     val latestPanMode by rememberUpdatedState(panZoomMode)
+    val latestActiveMode by rememberUpdatedState(activeMode)
+    val latestEyedropper by rememberUpdatedState(eyedropperActive)
     val latestOnStart by rememberUpdatedState(onTapOrStart)
     val latestOnMove by rememberUpdatedState(onMove)
     val latestOnEnd by rememberUpdatedState(onEnd)
@@ -511,17 +519,41 @@ private fun ColoringCanvasViewport(
 
                     val w = size.width.toFloat().coerceAtLeast(1f)
                     val h = size.height.toFloat().coerceAtLeast(1f)
-                    var drawingStarted = false
-                    var multiTouchActive = false
+                    val touchSlopPx = viewConfiguration.touchSlop
+
+                    // Track zoom/pan locally within the gesture so rapid 60-120Hz frames
+                    // never drop deltas while waiting for Compose recomposition.
+                    var curZoom = latestZoom
+                    var curPanX = latestPanX
+                    var curPanY = latestPanY
+
+                    fun clampPan(z: Float, px: Float, py: Float): Pair<Float, Float> {
+                        if (z <= 1.01f) return 0f to 0f
+                        val maxPanX = ((z - 1f) * w) / 2f
+                        val maxPanY = ((z - 1f) * h) / 2f
+                        return px.coerceIn(-maxPanX, maxPanX) to py.coerceIn(-maxPanY, maxPanY)
+                    }
 
                     fun mapToCanvas(pos: Offset): Pair<Float, Float> {
-                        val cx = (pos.x - w / 2f - latestPanX) / latestZoom + w / 2f
-                        val cy = (pos.y - h / 2f - latestPanY) / latestZoom + h / 2f
+                        val cx = (pos.x - w / 2f - curPanX) / curZoom + w / 2f
+                        val cy = (pos.y - h / 2f - curPanY) / curZoom + h / 2f
                         return (cx / w * ColoringEngine.SIZE) to (cy / h * ColoringEngine.SIZE)
                     }
 
-                    if (!latestPanMode) {
-                        val (cx, cy) = mapToCanvas(down.position)
+                    val downPos = down.position
+                    val deferTapToFill =
+                        !latestPanMode &&
+                            !latestEyedropper &&
+                            latestActiveMode == ColoringMode.TAP_TO_FILL &&
+                            curZoom > 1.01f
+
+                    var drawingStarted = false
+                    var multiTouchActive = false
+                    var draggingAsPan = latestPanMode
+                    var movedBeyondSlop = false
+
+                    if (!latestPanMode && !deferTapToFill) {
+                        val (cx, cy) = mapToCanvas(downPos)
                         latestOnStart(cx, cy)
                         drawingStarted = true
                     }
@@ -530,7 +562,10 @@ private fun ColoringCanvasViewport(
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) {
-                            if (drawingStarted && !multiTouchActive) {
+                            if (deferTapToFill && !movedBeyondSlop && !multiTouchActive) {
+                                val (cx, cy) = mapToCanvas(downPos)
+                                latestOnStart(cx, cy)
+                            } else if (drawingStarted && !multiTouchActive) {
                                 latestOnEnd()
                             }
                             break
@@ -542,31 +577,73 @@ private fun ColoringCanvasViewport(
                                 drawingStarted = false
                             }
                             multiTouchActive = true
+                            movedBeyondSlop = true
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
                             val centroid = event.calculateCentroid(useCurrent = false)
                             if (zoomChange != 1f || panChange != Offset.Zero) {
-                                val nextZoom = (latestZoom * zoomChange).coerceIn(1f, 4f)
-                                val nextPanX = latestPanX + panChange.x
-                                val nextPanY = latestPanY + panChange.y
-                                latestOnZoomPan(nextZoom, nextPanX, nextPanY, w)
+                                val nextZoom = (curZoom * zoomChange).coerceIn(1f, 4f)
+                                val scaleRatio = if (curZoom > 0f) nextZoom / curZoom else 1f
+                                val rawPanX: Float
+                                val rawPanY: Float
+                                if (centroid != Offset.Unspecified) {
+                                    val cx = centroid.x - w / 2f
+                                    val cy = centroid.y - h / 2f
+                                    rawPanX = (curPanX - cx) * scaleRatio + cx + panChange.x
+                                    rawPanY = (curPanY - cy) * scaleRatio + cy + panChange.y
+                                } else {
+                                    rawPanX = curPanX + panChange.x
+                                    rawPanY = curPanY + panChange.y
+                                }
+                                val (clampedX, clampedY) = clampPan(nextZoom, rawPanX, rawPanY)
+                                curZoom = nextZoom
+                                curPanX = clampedX
+                                curPanY = clampedY
+                                latestOnZoomPan(curZoom, curPanX, curPanY, w)
                             }
-                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            event.changes.forEach { it.consume() }
                         } else if (!multiTouchActive) {
                             val change = pressed.first()
-                            if (latestPanMode) {
-                                val delta = change.position - change.previousPosition
-                                if (delta != Offset.Zero) {
-                                    latestOnZoomPan(
-                                        latestZoom,
-                                        latestPanX + delta.x,
-                                        latestPanY + delta.y,
-                                        w
+                            val delta = change.position - change.previousPosition
+
+                            if (deferTapToFill && !draggingAsPan) {
+                                val totalDist = (change.position - downPos).getDistance()
+                                if (totalDist > touchSlopPx) {
+                                    movedBeyondSlop = true
+                                    draggingAsPan = true
+                                }
+                            }
+
+                            if (draggingAsPan) {
+                                if (delta != Offset.Zero && curZoom > 1.01f) {
+                                    val (clampedX, clampedY) = clampPan(
+                                        curZoom,
+                                        curPanX + delta.x,
+                                        curPanY + delta.y
                                     )
+                                    curPanX = clampedX
+                                    curPanY = clampedY
+                                    latestOnZoomPan(curZoom, curPanX, curPanY, w)
                                 }
                             } else if (drawingStarted && change.positionChanged()) {
                                 val (cx, cy) = mapToCanvas(change.position)
                                 latestOnMove(cx, cy)
+                            }
+                            change.consume()
+                        } else {
+                            // Remaining single finger after lifting one finger from 2-finger gesture:
+                            // allow seamless continued panning if zoomed in!
+                            val change = pressed.first()
+                            val delta = change.position - change.previousPosition
+                            if (delta != Offset.Zero && curZoom > 1.01f) {
+                                val (clampedX, clampedY) = clampPan(
+                                    curZoom,
+                                    curPanX + delta.x,
+                                    curPanY + delta.y
+                                )
+                                curPanX = clampedX
+                                curPanY = clampedY
+                                latestOnZoomPan(curZoom, curPanX, curPanY, w)
                             }
                             change.consume()
                         }
@@ -615,7 +692,7 @@ private fun ColoringCanvasViewport(
             )
         }
 
-        // Floating Zoom Pill (bottom-end)
+        // Floating Zoom & Pan Pill (bottom-end)
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -629,6 +706,26 @@ private fun ColoringCanvasViewport(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (zoomScale > 1.01f) {
+                    Surface(
+                        onClick = onTogglePanZoom,
+                        shape = CircleShape,
+                        color = if (panZoomMode) AccentBlueSoft else Color.Transparent,
+                        border = if (panZoomMode) BorderStroke(1.dp, AccentBlue) else null,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("zoom_pill_pan_toggle")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenWith,
+                                contentDescription = "Pan drawing",
+                                tint = if (panZoomMode) AccentBlue else InkPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
                 IconButton(
                     onClick = { onAdjustZoom(-0.35f) },
                     modifier = Modifier

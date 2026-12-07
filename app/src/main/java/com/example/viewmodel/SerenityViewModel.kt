@@ -217,11 +217,17 @@ class SerenityViewModel(application: Application) : AndroidViewModel(application
 
     fun adjustZoom(delta: Float) {
         _uiState.update {
-            val next = (it.zoomScale + delta).coerceIn(1f, 4f)
+            val prev = it.zoomScale
+            val next = (prev + delta).coerceIn(1f, 4f)
             if (next <= 1.01f) {
                 it.copy(zoomScale = 1f, panX = 0f, panY = 0f)
             } else {
-                it.copy(zoomScale = next)
+                val ratio = if (next < prev) (next - 1f) / (prev - 1f).coerceAtLeast(0.01f) else 1f
+                it.copy(
+                    zoomScale = next,
+                    panX = it.panX * ratio,
+                    panY = it.panY * ratio
+                )
             }
         }
     }
