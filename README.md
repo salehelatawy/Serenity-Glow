@@ -1,20 +1,19 @@
-[readme (2).md](https://github.com/user-attachments/files/35981883/readme.2.md)
-&lt;div align=&quot;center&quot;&gt;
+<div align="center">
 
 # Serenity Glow — تطبيق الاسترخاء والتلوين للكبار
 
 **Color. Breathe. Unwind. | لوّن، تنفّس، واسترخِ.**
 
-[](https://github.com/salehelatawy/Serenity-Glow)
-[](https://github.com/salehelatawy/Serenity-Glow)
-[](#)
-[](#license)
+[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Web-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/salehelatawy/Serenity-Glow)
+[![Tech](https://img.shields.io/badge/Kotlin%20%7C%20HTML5-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://github.com/salehelatawy/Serenity-Glow)
+[![Languages](https://img.shields.io/badge/Languages-Arabic%20%7C%20English-E9A27A?style=for-the-badge)](#)
+[![License: MIT](https://img.shields.io/badge/License-MIT-6D9DC5?style=for-the-badge)](#المساهمة-والترخيص--contributing--license)
 
-&lt;br /&gt;
+<br />
 
-&lt;img src=&quot;./Gemini_Generated_Image_sjvxtqsjvxtqsjvx.jpeg&quot; alt=&quot;Serenity Glow — Adult Relaxation &amp; Coloring App&quot; width=&quot;460&quot; /&gt;
+<img src="./Gemini_Generated_Image_sjvxtqsjvxtqsjvx.jpeg" alt="Serenity Glow — Adult Relaxation & Coloring App" width="460" />
 
-&lt;/div&gt;
+</div>
 
 ---
 
@@ -112,7 +111,7 @@ Serenity-Glow/
 
 ### 1. استنساخ المستودع | Clone the Repository
 ```bash
-git clone https://github.com/salehelatawy/Serenity-Glow.git
+git clone [https://github.com/salehelatawy/Serenity-Glow.git](https://github.com/salehelatawy/Serenity-Glow.git)
 cd Serenity-Glow
 ```
 
