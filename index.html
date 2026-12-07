@@ -1425,24 +1425,47 @@
         return { x: cx, y: cy, sx, sy };
       }
 
-      /* Pointer Events (Mouse + Touch + Stylus + Pinch Zoom) */
+      /* Pointer Events (Mouse + Touch + Stylus + Pinch Zoom + Smooth Pan) */
       const activePointers = new Map();
       let pinchStartDist = 0;
       let pinchStartZoom = 1;
+      let pinchStartMid = { x: 0, y: 0 };
+      let pinchStartPan = { x: 0, y: 0 };
+      let suppressStrokeUntilAllUp = false;
+      let tapFillCandidate = null;
+
+      function clampPan() {
+        if (state.zoom <= 1.01) {
+          state.panX = 0;
+          state.panY = 0;
+          return;
+        }
+        const maxPan = (CANVAS_SIZE * (state.zoom - 1)) / 2 + 40;
+        state.panX = Math.max(-maxPan, Math.min(maxPan, state.panX));
+        state.panY = Math.max(-maxPan, Math.min(maxPan, state.panY));
+      }
 
       mainCanvas.addEventListener('pointerdown', (e) => {
         mainCanvas.setPointerCapture(e.pointerId);
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-        // Two-finger pinch zoom
+        // Two-finger simultaneous pinch-to-zoom & pan in ANY mode
         if (activePointers.size === 2) {
           isDrawing = false;
+          isPanning = false;
+          tapFillCandidate = null;
+          suppressStrokeUntilAllUp = true;
           liveCtx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+          renderDisplayCanvas();
           const pts = Array.from(activePointers.values());
           pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           pinchStartZoom = state.zoom;
+          pinchStartMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+          pinchStartPan = { x: state.panX, y: state.panY };
           return;
         }
+
+        if (suppressStrokeUntilAllUp) return;
 
         const pt = getCanvasPoint(e.clientX, e.clientY);
 
@@ -1461,12 +1484,23 @@
 
         if (state.panMode) {
           isPanning = true;
-          panStart = { x: e.clientX - state.panX, y: e.clientY - state.panY };
+          panStart = { clientX: e.clientX, clientY: e.clientY, panX: state.panX, panY: state.panY };
           return;
         }
 
         if (state.coloringMode === 'fill') {
-          applyTapToFill(pt.x, pt.y);
+          if (state.zoom > 1.01) {
+            tapFillCandidate = {
+              pointerId: e.pointerId,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              panX: state.panX,
+              panY: state.panY,
+              moved: false
+            };
+          } else {
+            applyTapToFill(pt.x, pt.y);
+          }
           return;
         }
 
@@ -1491,12 +1525,40 @@
         if (!activePointers.has(e.pointerId)) return;
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
+        // Two-finger simultaneous zoom + pan
         if (activePointers.size === 2) {
           const pts = Array.from(activePointers.values());
+          const rect = mainCanvas.getBoundingClientRect();
+          const scale = CANVAS_SIZE / (rect.width || CANVAS_SIZE);
           const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
           if (pinchStartDist > 0) {
             state.zoom = Math.max(1, Math.min(4, pinchStartZoom * (dist / pinchStartDist)));
-            updateZoomUI();
+          }
+          state.panX = pinchStartPan.x + (midX - pinchStartMid.x) * scale;
+          state.panY = pinchStartPan.y + (midY - pinchStartMid.y) * scale;
+          clampPan();
+          updateZoomUI();
+          renderDisplayCanvas();
+          return;
+        }
+
+        if (suppressStrokeUntilAllUp) return;
+
+        // One-finger pan in Tap-to-Fill mode when zoomed in
+        if (tapFillCandidate && tapFillCandidate.pointerId === e.pointerId) {
+          const dx = e.clientX - tapFillCandidate.clientX;
+          const dy = e.clientY - tapFillCandidate.clientY;
+          if (!tapFillCandidate.moved && Math.hypot(dx, dy) > 8) {
+            tapFillCandidate.moved = true;
+          }
+          if (tapFillCandidate.moved) {
+            const rect = mainCanvas.getBoundingClientRect();
+            const scale = CANVAS_SIZE / (rect.width || CANVAS_SIZE);
+            state.panX = tapFillCandidate.panX + dx * scale;
+            state.panY = tapFillCandidate.panY + dy * scale;
+            clampPan();
             renderDisplayCanvas();
           }
           return;
@@ -1504,9 +1566,10 @@
 
         if (isPanning && panStart) {
           const rect = mainCanvas.getBoundingClientRect();
-          const scale = CANVAS_SIZE / rect.width;
-          state.panX = Math.max(-350, Math.min(350, (e.clientX - panStart.x)));
-          state.panY = Math.max(-350, Math.min(350, (e.clientY - panStart.y)));
+          const scale = CANVAS_SIZE / (rect.width || CANVAS_SIZE);
+          state.panX = panStart.panX + (e.clientX - panStart.clientX) * scale;
+          state.panY = panStart.panY + (e.clientY - panStart.clientY) * scale;
+          clampPan();
           renderDisplayCanvas();
           return;
         }
@@ -1520,6 +1583,18 @@
 
       function endPointer(e) {
         activePointers.delete(e.pointerId);
+        if (activePointers.size === 0) {
+          suppressStrokeUntilAllUp = false;
+        }
+        if (tapFillCandidate && tapFillCandidate.pointerId === e.pointerId) {
+          const wasTap = !tapFillCandidate.moved;
+          tapFillCandidate = null;
+          if (wasTap) {
+            const pt = getCanvasPoint(e.clientX, e.clientY);
+            applyTapToFill(pt.x, pt.y);
+          }
+          return;
+        }
         if (isPanning) {
           isPanning = false;
           panStart = null;
@@ -1541,7 +1616,7 @@
         e.preventDefault();
         const delta = e.deltaY < 0 ? 0.18 : -0.18;
         state.zoom = Math.max(1, Math.min(4, +(state.zoom + delta).toFixed(2)));
-        if (state.zoom === 1) { state.panX = 0; state.panY = 0; }
+        clampPan();
         updateZoomUI();
         renderDisplayCanvas();
       }, { passive: false });
@@ -2407,7 +2482,7 @@
       });
       document.getElementById('btnZoomOut').addEventListener('click', () => {
         state.zoom = Math.max(1, +(state.zoom - 0.25).toFixed(2));
-        if (state.zoom === 1) { state.panX = 0; state.panY = 0; }
+        clampPan();
         updateZoomUI();
         renderDisplayCanvas();
       });
