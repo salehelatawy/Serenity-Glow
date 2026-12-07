@@ -80,10 +80,14 @@
       border-radius: 12px;
       pointer-events: none;
     }
-    .canvas-stage {
+    .canvas-stage, #mainCanvas {
       touch-action: none;
+      -ms-touch-action: none;
       user-select: none;
       -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .canvas-stage {
       background: #FFFEFA;
       position: relative;
       overflow: hidden;
@@ -226,6 +230,7 @@
             <span id="zoomReadout" class="w-10 text-center font-medium text-[11px]">100%</span>
             <button id="btnZoomIn" type="button" class="w-6 h-6 rounded-full hover:bg-slate-100 flex items-center justify-center font-bold">+</button>
             <button id="btnZoomReset" type="button" class="px-1.5 h-6 rounded-full hover:bg-slate-100 text-[10px] font-semibold text-slate-500">1:1</button>
+            <button id="btnQuickPan" type="button" class="w-6 h-6 rounded-full hover:bg-slate-100 flex items-center justify-center text-xs transition" title="Pan / Move">✋</button>
           </div>
 
           <!-- Active Mode Badge -->
@@ -1445,8 +1450,39 @@
         state.panY = Math.max(-maxPan, Math.min(maxPan, state.panY));
       }
 
+      let spaceHeld = false;
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' && document.activeElement && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+          spaceHeld = true;
+          mainCanvas.style.cursor = 'grab';
+        }
+        if (state.activeTab === 'color' && state.zoom > 1.01 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+          e.preventDefault();
+          const step = 48;
+          if (e.key === 'ArrowLeft') state.panX += step;
+          if (e.key === 'ArrowRight') state.panX -= step;
+          if (e.key === 'ArrowUp') state.panY += step;
+          if (e.key === 'ArrowDown') state.panY -= step;
+          clampPan();
+          renderDisplayCanvas();
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space') {
+          spaceHeld = false;
+          updateModeBadges();
+        }
+      });
+
+      // Prevent mobile Safari / Chrome from hijacking touch pan & pinch gestures
+      mainCanvas.addEventListener('touchstart', (e) => { e.preventDefault(); }, { passive: false });
+      mainCanvas.addEventListener('touchmove', (e) => { e.preventDefault(); }, { passive: false });
+      mainCanvas.addEventListener('gesturestart', (e) => { e.preventDefault(); });
+      mainCanvas.addEventListener('gesturechange', (e) => { e.preventDefault(); });
+      mainCanvas.addEventListener('contextmenu', (e) => { e.preventDefault(); });
+
       mainCanvas.addEventListener('pointerdown', (e) => {
-        mainCanvas.setPointerCapture(e.pointerId);
+        try { mainCanvas.setPointerCapture(e.pointerId); } catch (_) {}
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
         // Two-finger simultaneous pinch-to-zoom & pan in ANY mode
@@ -1482,7 +1518,8 @@
           return;
         }
 
-        if (state.panMode) {
+        // Pan via Hand mode, Space+Drag, or Middle/Right mouse button
+        if (state.panMode || spaceHeld || e.button === 1 || e.button === 2) {
           isPanning = true;
           panStart = { clientX: e.clientX, clientY: e.clientY, panX: state.panX, panY: state.panY };
           return;
@@ -1611,14 +1648,31 @@
       mainCanvas.addEventListener('pointerup', endPointer);
       mainCanvas.addEventListener('pointercancel', endPointer);
 
-      // Mouse wheel zoom
+      // Laptop Trackpad & Mouse Wheel: pinch/Ctrl+wheel zooms; 2-finger swipe pans when zoomed in
       mainCanvas.addEventListener('wheel', (e) => {
         e.preventDefault();
-        const delta = e.deltaY < 0 ? 0.18 : -0.18;
-        state.zoom = Math.max(1, Math.min(4, +(state.zoom + delta).toFixed(2)));
-        clampPan();
-        updateZoomUI();
-        renderDisplayCanvas();
+        if (e.ctrlKey || e.metaKey) {
+          const factor = e.deltaY < 0 ? 0.14 : -0.14;
+          state.zoom = Math.max(1, Math.min(4, +(state.zoom + factor).toFixed(2)));
+          clampPan();
+          updateZoomUI();
+          renderDisplayCanvas();
+          return;
+        }
+        if (state.zoom > 1.01) {
+          const rect = mainCanvas.getBoundingClientRect();
+          const scale = CANVAS_SIZE / (rect.width || CANVAS_SIZE);
+          state.panX -= e.deltaX * scale * 1.1;
+          state.panY -= e.deltaY * scale * 1.1;
+          clampPan();
+          renderDisplayCanvas();
+        } else {
+          const delta = e.deltaY < 0 ? 0.18 : -0.18;
+          state.zoom = Math.max(1, Math.min(4, +(state.zoom + delta).toFixed(2)));
+          clampPan();
+          updateZoomUI();
+          renderDisplayCanvas();
+        }
       }, { passive: false });
 
       function getCompositeDataUrl() {
@@ -1984,6 +2038,12 @@
         }
         document.getElementById('btnPanMode').classList.toggle('bg-[#DCE9F7]', state.panMode);
         document.getElementById('btnPanMode').classList.toggle('text-[#284B70]', state.panMode);
+        const qPan = document.getElementById('btnQuickPan');
+        if (qPan) {
+          qPan.classList.toggle('bg-[#DCE9F7]', state.panMode);
+          qPan.classList.toggle('ring-1', state.panMode);
+          qPan.classList.toggle('ring-[#7D9EC0]', state.panMode);
+        }
         document.getElementById('btnEyedropper').classList.toggle('bg-[#DCE9F7]', state.eyedropper);
         document.getElementById('btnEyedropper').classList.toggle('text-[#284B70]', state.eyedropper);
         mainCanvas.style.cursor = state.panMode ? 'grab' : (state.eyedropper ? 'crosshair' : 'default');
@@ -2437,12 +2497,14 @@
         document.getElementById('studioToolPanel').classList.toggle('hidden', !state.toolPanelOpen);
       });
 
-      document.getElementById('btnPanMode').addEventListener('click', () => {
+      function togglePanMode() {
         state.panMode = !state.panMode;
         state.eyedropper = false;
         renderModes();
         updateModeBadges();
-      });
+      }
+      document.getElementById('btnPanMode').addEventListener('click', togglePanMode);
+      document.getElementById('btnQuickPan').addEventListener('click', togglePanMode);
 
       document.getElementById('btnEyedropper').addEventListener('click', () => {
         state.eyedropper = !state.eyedropper;
